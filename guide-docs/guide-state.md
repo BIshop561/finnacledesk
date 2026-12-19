@@ -1,7 +1,7 @@
 # G.U.I.D.E. State: Module 4
 
 ## Current stage
-**Finish** (Deploy phase)
+**Complete**
 
 ## Completed stages
 - [x] Start
@@ -9,14 +9,11 @@
 - [x] Execution plan
 - [x] Code generation plan
 - [x] Code and test run
+- [x] Finish
 
 ## Remaining stages
-- [ ] Requirements
-- [ ] Execution plan
-- [ ] Code generation plan
-- [ ] Code and test run
-- [ ] Finish
+None - Module 4 complete
 
 ---
 
-**Last updated:** Starting module 4
+**Last updated:** Module 4 finished and committed
