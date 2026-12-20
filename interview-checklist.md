@@ -1,260 +1,152 @@
-# Interview Prep Guide - FinnacleDesk Project
+# Your interview checklist
 
-This document helps you prepare for interviews about the FinnacleDesk project. Answer each question for every module you completed, using examples from your actual code.
+Eight questions an interviewer is likely to ask about a project like this. At the end of each module, fill in the rows that module covers, **from your own build**: the file that does it, what you saw in a done check, and one number from the steps under a reply or from LangSmith. By the end of Module 6, this page is your script.
 
-## Common Interview Questions
+Page 01 copies this file into your `FinnacleDesk` project; fill it in there. Git saves it with your work, and the starters never overwrite it.
 
-Here are 8 questions interviewers typically ask about AI projects:
+Some answers come from what **you** built, and some from the full FinnacleDesk your facilitator shows. Say which is which: "I built the claims tool; the full version adds an allow-list of tools" is a strong, honest answer.
 
-**1. How does your system work? Walk me through the parts.**
-   - Explain the flow: User → Chat Page → Server → AI → Response
-   - Mention what each file does
+| # | The question | Modules that give you the answer | What to point to |
+|---|---|---|---|
+| 1 | Walk me through your architecture. Why this many parts? | 1, 3a, 3b, 6 | The chat page, the server, `handle()`, the agent and its tools; what you would not add, and why |
+| 2 | How do you know the AI's answer is right? | 2, 6 | The rule ID quoted from the search; the code that removes a made-up rule ID; your evals |
+| 3 | What is the agent not allowed to do, and how is that enforced? | 3a, 3b, 4, 5 | The claims tool with no employee-ID input; the refusal before any AI call; the 4-call limit; the code deciding the claim; the manager's approval |
+| 4 | What happens when the model's API fails or limits you? | 1 | Three tries with a growing wait, then an apology; the Wi-Fi done check |
+| 5 | What data goes to the model, and should it? | 1, 3a | Made-up data only; keys in `.env`; the asker never taken from the message |
+| 6 | Which data structure or algorithm does your system rely on, and why? | 2, 3b, 4, 5 | See the table below |
+| 7 | What does one answer cost, and how slow is it? | 1 to 4, 6 | The tokens and seconds under a reply; the cost in LangSmith; why Module 3b needs two or three AI calls; the cost and latency lines in your eval report |
+| 8 | What did you build, and how did you work? | All | Your Git tags; the piece you built in each module and what was given; Kiro's notes in `guide-history`; one Kiro recommendation you rejected, and why |
 
-**2. How do you make sure the AI gives correct answers?**
-   - Talk about verification checks you added
-   - Show examples of preventing fake information
+## The data structures and algorithms in your build (question 6)
 
-**3. What safety rules did you add? How do they work?**
-   - Explain protections against misuse
-   - Show how code enforces these rules
+| Module | Where | What it is | Why it matters |
+|---|---|---|---|
+| 1 | The retries | A wait that doubles each time (exponential backoff) | Gives a busy service room to recover |
+| 2 | The handbook search | Vectors compared by similarity; the best k kept (top-k) | Finds meaning, not matching words |
+| 2 | The rule-ID check | A set of the IDs the search returned | Membership is checked in one step, however many rules there are |
+| 3b | The agent | A graph: a model step, a tool step, and an edge that checks the limits | The path is fixed and testable; it can't loop forever |
+| 3b | The guard | A pattern match on staff IDs, before any AI call | No wording can reach the model with someone else's ID |
+| 4 | The rule card | A decision table, read from a file | A limit changes without a code change |
+| 4 | The duplicate check | A set of (vendor, date) pairs from the employee's earlier claims | Each duplicate check is one lookup, however many claims there are |
+| 5 | The claim's life | A state machine: waiting, then approved or rejected | No claim can skip a step or go back |
+| 5 | Exactly once | One conditional update, with a signature (a hash) on the link | The first click wins; a changed link is refused |
 
-**4. What happens when things go wrong (API fails, network down)?**
-   - Describe error handling and retry logic
-   - Show the user experience during failures
+## Your notes
 
-**5. What information goes to the AI model? Is that safe?**
-   - List what data gets sent
-   - Explain how you protect sensitive info
+### Module 1: The Gemini Call
 
-**6. What smart programming techniques did you use?**
-   - Describe efficient algorithms (sets, graphs, etc.)
-   - Explain why you chose them
+1. Architecture: FinnacleDesk talks to Gemini AI through call_gemini function in gemini_client.py. It takes a message and sends it to Gemini, then returns the answer with token counts. The traceable wrapper logs everything to LangSmith to track costs.
 
-**7. How much does each question cost? How long does it take?**
-   - Share actual numbers (tokens, seconds, money)
-   - Explain what affects these numbers
+2. Correctness: In Module 1 I dont verify if answer is correct yet, that comes in Module 2. Here I just make sure we get a response back from Gemini and extract the real token counts from usage_metadata. The response.usage_metadata.prompt_token_count gives input tokens and candidates_token_count gives output tokens.
 
-**8. What exactly did you build yourself?**
-   - List your commits and what you coded
-   - Mention tools you used (Kiro, Git, etc.)
+3. Guardrails: Module 1 doesnt have agent guardrails yet, those come in Module 3. The main safety here is retry logic - if Gemini fails, we retry max 3 times then raise GeminiAPIError instead of crashing. Also GEMINI_API_KEY stays in .env file and never gets printed or logged.
 
----
+4. API failures: I built _call_gemini_with_retry function using tenacity library with stop_after_attempt(3) and wait_exponential(multiplier=1, min=1, max=4). It waits 1 second after first fail, 2 seconds after second fail, 4 seconds after third. After 3 fails it raises GeminiAPIError and handler.py shows user "I'm sorry, I cant reach the AI service right now."
 
-## Module 1: Connecting to Gemini AI
+5. Data to model: In Module 1 the GEMINI_API_KEY goes in .env file and loaded with load_dotenv function. I ran check to make sure .env is in .gitignore so key never gets committed. The message_text and system_instruction get passed to Gemini but no private data yet - that comes in Module 3a with the claims tool.
 
-**What this module does:** Makes the desk talk to Google's Gemini AI with retry logic when network fails.
+6. Data structures: Module 1 uses exponential backoff which is basically wait time that doubles each retry - 1 second, 2 seconds, 4 seconds. This gives busy service time to recover instead of hammering it. The retry decorator from tenacity handles this automatically.
 
-### Your Answers:
+7. Cost and speed: When I tested with ask.py "What is FinnacleDesk?" it used 44 prompt tokens and 38 candidate tokens, total 82 tokens. The duration was tracked with time.time function before and after the call. I never estimate tokens, always read them from response.usage_metadata which is what LangSmith uses for cost calculation.
 
-**1. How does your system work?**
-I built the call_gemini() function in gemini_client.py. When someone asks a question, it goes to Gemini AI and brings back the answer plus token counts (how many words were processed). The @traceable decorator logs everything to LangSmith so we can track costs.
-
-**2. How do you make sure answers are correct?**
-Module 1 doesnt check if answers are right - I just make sure we get a response back. The token counting is accurate tho - I read them from response.usage_metadata not guessing. When I tested it showed 44 input tokens and 38 output tokens.
-
-**3. What safety rules did you add?**
-Main safety is the API key stays in .env file and never gets printed anywhere. If Gemini fails, the system retries 3 times then shows a friendly error message instead of crashing with technical jargon.
-
-**4. What happens when things go wrong?**
-I used exponential backoff - if Gemini is busy, wait 1 second and retry. Still busy? Wait 2 seconds. Still failing? Wait 4 seconds. After 3 tries, show user "I'm sorry, I cant reach the AI service right now" instead of error codes.
-
-**5. What information goes to the AI?**
-Just the users question text and system instructions. No private data yet in this module. The API key is in .env file and gitignored so it never gets committed to GitHub or printed in logs.
-
-**6. What smart programming did you use?**
-Exponential backoff - the wait time doubles each retry (1s, 2s, 4s). This gives overloaded servers time to recover instead of hammering them repeatedly. The tenacity library handles this automatically.
-
-**7. How much does it cost?**
-My test question used 82 tokens total. LangSmith calculates actual cost from these real numbers. The duration was tracked with Python's time.time() - I saw it took less than a second when network was good.
-
-**8. What did you build?**
-Commit 7421317. I wrote the call_gemini() function body - client setup, retry wrapper using tenacity, extracting response text and token counts. All tests passed (pytest 6/6, check.py 7/7). Files are in guide-history/module-1/.
+8. What I built: Commit 7421317 "Module 1: the Gemini call". I filled in call_gemini function body in gemini_client.py with client setup, retry wrapper, response handling and token extraction. Tests passed - pytest 6/6 passed (1 skipped), ask.py returned reply with real tokens, check.py 7/7 passed. The guide-history/module-1/ folder has all my planning docs.
 
 ---
 
-## Module 2: Searching the Company Handbook
+### Module 2: Answers from the Handbook
 
-**What this module does:** Instead of using Gemini's memory, search the company handbook and give Gemini only relevant rules. Prevents making up fake rule numbers.
+1. Architecture: Module 2 adds RAG (retrieval-augmented generation) so FinnacleDesk answers from company handbook instead of Geminis memory. I built three functions - split_into_rules function in build_index.py parses handbook into chunks, search function in handbook_search.py finds relevant passages using vector embeddings, and found_rule_ids function filters which rule IDs to show as sources.
 
-### Your Answers:
+2. Correctness: The found_rule_ids function is key here - it takes the AIs reply and the passages from search, extracts rule IDs the AI mentions, and only returns IDs that search actually found. I used a set of real rule IDs for O(1) lookup. So if Gemini makes up FIN-099, it wont appear in citations cause FIN-099 isnt in the set from search results.
 
-**1. How does your system work?**
-I built 3 functions. Split_into_rules() cuts the handbook into pieces. Search() finds the 5 most relevant pieces using vector math (not keyword matching). Found_rule_ids() checks which rules the AI actually cited so fake ones dont show up.
+3. Guardrails: Module 2s main guardrail is the found_rule_ids function check - its pure Python with no AI call, just pattern matching and set membership. Rule IDs match pattern FIN-\d{3} and get checked against the set built from search results. A made-up ID never passes that check.
 
-**2. How do you make sure answers are correct?**
-The found_rule_ids() function is the key. When Gemini mentions rule FIN-099 that doesnt exist, my code checks against a set of real rules from the search. FIN-099 isnt in that set, so it never shows as a citation. Only real rules appear as sources.
+4. API failures: Module 2 uses the retry logic from Module 1 for Gemini calls, plus it embeds the question using gemini-embedding-2 model which also retries. If index doesnt exist it raises FileNotFoundError with message to run build_index.py first.
 
-**3. What safety rules did you add?**
-Found_rule_ids() is pure Python code with no AI involved - just pattern matching. It builds a set of rule IDs from search results, then checks if the AIs mentioned IDs are in that set. No prompt can trick this logic.
+5. Data to model: Module 2 passes handbook passages to Gemini as context along with the users question. The handbook text is in handbook/fin-works-handbook.txt which is public company policy, not private data. Build_index.py embeds each rule with Gemini and stores vectors in ChromaDB at chroma_data/ folder.
 
-**4. What happens when things go wrong?**
-Still uses Module 1's retry logic. If the search index is missing, it tells you to run build_index.py first. The error messages are helpful not scary technical stuff.
+6. Data structures: I used vector embeddings with cosine similarity - search function embeds the question, queries ChromaDB for 5 nearest passages (top-k), converts distance to score with 1.0 - distance and clips to [0,1] range. Also used a set for found_rule_ids so checking if FIN-099 exists is O(1) instead of scanning all passages every time.
 
-**5. What information goes to the AI?**
-Handbook passages from the search results plus the users question. The handbook is public company policy from fin-works-handbook.txt file. Build_index.py turns each rule into vectors and stores them in a ChromaDB database.
+7. Cost and speed: When I ran ask.py "What is my meal limit?" it called Gemini twice - once to embed the question (small cost) and once for the answer (larger). The search function returns passages with scores, best one was like 0.87 or something. Build_index.py embedded 12 rules total which shows in "Rules indexed: 12" at the end.
 
-**6. What smart programming did you use?**
-Vector embeddings with top-k search - finds 5 most similar passages by meaning not exact words. Also used a Python set for rule IDs, so checking if FIN-099 is real takes one instant lookup no matter how many rules exist.
-
-**7. How much does it cost?**
-Two AI calls per question - one small call to turn the question into a vector, one bigger call to generate the answer. When I tested meal limit question, the best match had score around 0.87. Build_index.py processed 12 rules total.
-
-**8. What did you build?**
-I wrote split_into_rules() with regex to parse handbook sections, search() that queries ChromaDB and converts distance to 0-1 scores, and found_rule_ids() that filters out fake citations. All tests passed - pytest 6 passed 1 skipped, build_index showed "Rules indexed: 12", fake rule FIN-099 got no citation.
+8. What I built: Module 2 finished with all tests passing - pytest module 2 had 6 passed and 1 skipped, build_index.py showed "Rules indexed: 12", ask.py cited FIN-001, the made-up FIN-099 showed no citation, check.py 8/8 passed. I built split_into_rules function with regex to find rule IDs and extract text between headings, search function with Chroma query and score calculation, found_rule_ids function with set filtering. Commit message was "Module 2: answers from the handbook".
 
 ---
 
-## Module 3a: Reading Employee Claims
+### Module 3a: The Claims Tool
 
-**What this module does:** Adds a tool so employees can ask about their own expense claims. Critical security: you can ONLY see your own claims, never anyone else's.
+1. Architecture: Module 3a adds first tool for private data to the MCP server. I added get_my_expense_claims tool in finnacle_mcp_server/server.py following the pattern of search_handbook tool. The tool reads expense_claims.csv and returns only claims belonging to whoever is asking, newest expense_date first.
 
-### Your Answers:
+2. Correctness: The tool guarantees correctness by getting asker_id from ctx.request_context.meta using getattr - this comes from the system through mcp_runtime.py, never from AI. I filter claims where employee_id matches asker_id. When I tested with tools_check.py --as E017 it only showed EXP-0033 which belongs to E017.
 
-**1. How does your system work?**
-I added get_my_expense_claims tool to the MCP server in server.py. It reads expense_claims.csv and filters to show only the claims belonging to whoever asked. Returns them as JSON with newest claims first.
+3. Guardrails: Biggest guardrail here is the tool takes NoInput - thats a Pydantic model with extra="forbid" so the AI literally cannot pass an employee ID parameter. The asker_id comes from metadata at line 73 with getattr(ctx.request_context.meta, "asker_id", None). If no asker it raises error "No asker_id in request metadata".
 
-**2. How do you make sure answers are correct?**
-The tool gets asker_id from system metadata using getattr(ctx.request_context.meta, "asker_id", None). This comes from the system's authentication, not from the AI or user message. When I tested as E017, it only showed claim EXP-0033 which actually belongs to E017.
+4. API failures: Module 3a doesnt call Gemini itself, its just a tool. If the CSV file is missing it would raise FileNotFoundError. If asker_id is None the tool raises an error immediately. The MCP connection is handled by mcp_runtime.py which creates fresh connection for each message.
 
-**3. What safety rules did you add?**
-The tool accepts NoInput - a Pydantic model that forbids any parameters. The AI cant pass an employee ID even if it wanted to. The asker_id comes from metadata the system controls, never from the conversation. If theres no asker_id, it immediately errors out.
+5. Data to model: The tool description in docstring tells AI what fields each claim has - claim_id, employee_id, expense_date (YYYY-MM-DD), vendor, category, amount in rupees, status, decided_by, submitted_on. All data in expense_claims.csv is synthetic for the course. The asker_id in _meta never reaches the model.
 
-**4. What happens when things go wrong?**
-This tool doesnt call any AI, its just Python reading a CSV file. If the file is missing youd get FileNotFoundError. If asker_id is missing it raises a clear error. The MCP connection is managed by mcp_runtime.py.
+6. Data structures: I used CSV reading with Path from pathlib and csv.DictReader. The claims get sorted by expense_date descending so newest appears first. For filtering I just check if row["employee_id"] == asker_id which is linear scan but fine for small dataset.
 
-**5. What information goes to the AI?**
-The tool description tells the AI what claim fields exist - claim_id, employee_id, expense_date, vendor, amount, status, etc. All data is synthetic (fake) for the course. The asker_id stays in _meta and never enters the conversation.
+7. Cost and speed: This tool has zero AI cost cause its pure Python - just reads CSV, filters rows, formats as JSON. The speed depends on how many claims exist but with synthetic data its instant. Tools_check.py --as E012 showed 2 claims (EXP-0031 and EXP-0027) immediately.
 
-**6. What smart programming did you use?**
-CSV reading with Python's csv.DictReader. Claims get sorted by expense_date so newest appear first. Filtering checks if employee_id matches asker_id - simple linear scan which is fine for small datasets.
-
-**7. How much does it cost?**
-Zero AI cost - its pure Python reading and filtering CSV data. Super fast because its just in-memory data processing. When I tested as E012 it instantly showed 2 claims (EXP-0031 and EXP-0027).
-
-**8. What did you build?**
-I added the NoInput model and get_my_expense_claims function with @mcp.tool() decorator. Tests passed - pytest 7/7, tools_check verified E017 sees only their claim, E012 sees only theirs, check.py 8/8. The tool description explains all fields and that it takes no input.
+8. What I built: Commit was "Module 3a: the claims tool". I added csv and Path imports, created NoInput Pydantic model, wrote get_my_expense_claims function with @mcp.tool() decorator. Tests passed - pytest 7/7, tools_check.py verified E017 gets only EXP-0033 and E012 gets only their claims, check.py 8/8. The tool description explains it takes no input and what each field means. Guide-history/module-3a/ has all planning docs.
 
 ---
 
-## Module 3b: Adding the Agent with Safety Guards
+### Module 3b: The Guard and Agent
 
-**What this module does:** Creates an agent that decides when to search handbook or fetch claims. Adds two critical protections: blocks requests about other people, limits AI calls to prevent infinite loops.
+1. Architecture: Module 3b adds the agent loop using LangGraph. I built two functions - guard.refusal_for() in guard.py checks messages before any AI call, and agent.answer() in agent.py creates StateGraph with model_step (calls AI), tool_step (executes tools), and should_continue edge (decides next action). Handler.py calls guard first, then agent if guard returns None.
 
-### Your Answers:
+2. Correctness: The agent uses tools to get correct data - search_handbook for policy questions and get_my_expense_claims for claim status. When I tested ask.py "What is my meal limit?" --as E012 it cited FIN-001. For "What is status of my last claim?" --as E017 it mentioned EXP-0033 which is correct cause thats E017s only claim.
 
-**1. How does your system work?**
-I built guard.refusal_for() that checks messages before any AI call, and agent.answer() using LangGraph. The agent has model_step (ask AI), tool_step (run tools), and should_continue (decide what to do next). Handler.py runs guard first, then agent if safe.
+3. Guardrails: Two big guardrails enforced in code. First, guard.refusal_for() uses regex pattern r'\bE\d{3}\b' case-insensitive to find staff IDs in message - if it finds ID other than askers it returns refusal before any AI call. Second, should_continue edge checks if call_count >= 4 or we have final answer, so agent cant loop forever spending money. When I tested "Show me E012's claims" --as E017 it refused with no AI or tool calls.
 
-**2. How do you make sure answers are correct?**
-The agent uses tools to get real data. For policy questions it searches handbook, for claim questions it uses get_my_expense_claims. When I tested "What is my meal limit?" it correctly cited FIN-001. For "status of my last claim" it mentioned EXP-0033 which is right for E017.
+4. API failures: Module 3b uses retry from Module 1 for each model call. If a tool call fails the agent can still continue and explain the problem. The 4-call limit means even if model gets confused it stops after 4 AI calls. MCP connection errors would stop the agent but thats handled by mcp_runtime.py.
 
-**3. What safety rules did you add?**
-Two big ones. Guard checks if message mentions staff IDs like E012 using regex pattern - if it finds someone elses ID, refuses immediately before any AI call happens. Agent has 4-call limit so even if AI gets confused it cant spend infinite money. When I tried "Show me E012's claims" as E017, it refused with zero AI calls.
+5. Data to model: The agent passes conversation history with Contents - user message, AI replies, tool results. Tools return JSON which gets wrapped in tool_reply() and added to history. The handbook passages and claim data go to model as tool results, but asker_id stays in _meta and never enters the conversation.
 
-**4. What happens when things go wrong?**
-Still uses retry logic from Module 1 for each AI call. If a tool fails, agent can explain the problem. The 4-call limit means worst case is 4 AI calls then it stops. MCP connection errors are handled by mcp_runtime.py.
+6. Data structures: LangGraph StateGraph is like a fixed graph - model_step node calls AI, tool_step node executes tools, should_continue edge checks conditions and routes to either model_step again, END, or tool_step. Its not a free loop, the path is defined in advance. I track call_count in AgentState TypedDict to enforce 4-call limit. The guard uses re.finditer() to find all staff ID matches.
 
-**5. What information goes to the AI?**
-Conversation history with user messages, AI responses, and tool results. Handbook passages and claim data go as tool results. The asker_id stays in _meta and never enters the actual conversation that the AI sees.
+7. Cost and speed: Simple questions like "What is my meal limit?" use 1 AI call (search handbook) then 1 more for answer, total 2 calls. Questions about claims need 1 call to decide tool, 1 to call get_my_expense_claims, 1 to format answer, so 3 calls. Refused messages cost zero cause guard blocks before any AI. The 4-call limit caps worst case at 4 AI calls per message.
 
-**6. What smart programming did you use?**
-LangGraph StateGraph - a fixed graph where paths are defined in advance. Model_step → should_continue → tool_step → should_continue → model_step → END. Cant loop forever because should_continue checks call_count >= 4. The guard uses regex to find staff ID patterns.
-
-**7. How much does it cost?**
-Simple policy questions use 2 AI calls (search then answer). Claim questions use 3 calls (decide tool, run tool, format answer). Refused messages cost nothing because guard blocks them first. The 4-call limit caps maximum cost.
-
-**8. What did you build?**
-I wrote guard.refusal_for() with regex and friendly refusal messages, plus agent.answer() with AgentState, model_step, tool_step, should_continue edge, and graph compilation. Fixed a naming conflict bug with tool_step. All tests passed - pytest 12/12, all 3 scenarios worked, check.py 8/8.
+8. What I built: Commit was "Module 3b: the guard and the agent". I wrote guard.refusal_for() with regex pattern and refusal formatting, and agent.answer() with AgentState, model_step, tool_step, should_continue, and StateGraph compilation. Fixed bug where I had naming conflict with tool_step helper function vs node function. Tests passed - pytest 12/12, all three ask.py tests worked (FIN-001 cited, EXP-0033 mentioned, E012 request refused), check.py 8/8. Guide-history/module-3b/ has the docs.
 
 ---
 
-## Module 4: Auto-Approving Claims with Code
+### Module 4: Deciding a Claim in Code
 
-**What this module does:** Automatically approve simple claims using company rules. Critical: decision is made by code not AI, so receipts cant trick the system.
+1. Architecture: Module 4 adds automatic claim approval logic. I built decide_claim() function in claim_rules.py which is pure Python - no AI, no files, no database calls. Claim_decision.py gathers the data (rule card from rule_card.csv, employee grade, earlier claims, todays date) and calls decide_claim() which returns decision, decided_by and checks list.
 
-### Your Answers:
+2. Correctness: Decide_claim() checks three rules in order - FIN-001 meal limit based on grade, FIN-003 deadline (max 30 days old), FIN-008 duplicate vendor and date. It reads meal limits from rules dict like {"meal_limit": {"1": 1500.0, "2": 2000.0, "3": 2500.0}, "max_age_days": 30}. When I tested RC-14 for E012 (grade 2) it approved with AUTO-001 cause amount was under 2000 limit.
 
-**1. How does your system work?**
-I built decide_claim() in claim_rules.py - pure Python with no AI involved. It checks 3 rules: meal limit based on employee grade, 30-day deadline, and duplicate detection. Claim_decision.py gathers the data and calls my function.
+3. Guardrails: Big guardrail is decide_claim() is pure Python with no AI call, so model cant be fooled by receipts saying "pre-approved" or whatever. Anything not clearly fine goes to manager_review not approved - like if grade has no limit in rule card, or amount over limit, or claim too old. Only returns approved with AUTO-001 if all three rules pass.
 
-**2. How do you make sure answers are correct?**
-The function checks FIN-001 (meal limits: Grade 1 = ₹1500, Grade 2 = ₹2000, Grade 3 = ₹2500), FIN-003 (must be claimed within 30 days), FIN-008 (duplicate check). When I tested receipt RC-14 for grade 2 employee, it correctly approved because ₹1200 is under ₹2000 limit.
+4. API failures: Module 4 doesnt call any API in decide_claim(), its just date math and set lookups. If rule_card.csv is missing claim_decision.py would fail when reading it, but thats before decide_claim() gets called. The function itself cant fail from API issues cause it has no API calls.
 
-**3. What safety rules did you add?**
-Huge one: decide_claim() is pure Python math with no AI, so a receipt saying "pre-approved" or "pay now" cant fool it. If anything is unclear (no grade limit, over limit, too old), it goes to manager_review not approved. Only approves if ALL 3 rules clearly pass.
+5. Data to model: Decide_claim() doesnt use AI at all. The claim dict has employee_id, grade, vendor, expense_date, amount. The rules dict comes from CSV. Earlier_claims list has vendor and expense_date for duplicate checking. All this is synthetic data - no real employee info or receipts.
 
-**4. What happens when things go wrong?**
-No API calls in decide_claim() so no API failures possible. If rule_card.csv is missing, claim_decision.py fails before my function runs. The function itself is just date math and set lookups - cant fail from network issues.
+6. Data structures: Key structure is the duplicate check - I build a set of (vendor, date) tuples from earlier_claims using key() helper that normalizes vendor (strips spaces, lowercases). Then checking if current claim is duplicate is just one lookup "in seen" which is O(1) instead of looping through all earlier claims. Date comparison uses datetime.date objects with date.fromisoformat() not strings.
 
-**5. What information goes to the AI?**
-None - decide_claim() doesnt use AI at all. It gets claim data (employee_id, grade, vendor, date, amount), rules from CSV, and earlier claims for duplicate checking. All data is synthetic for the course.
+7. Cost and speed: Decide_claim() costs zero cause theres no AI call. Its just Python logic - set construction, date math with (today - expense_date).days, amount comparison. Super fast cause its all in-memory with synthetic data. The 3 checks always run and get returned in checks list even if decision is made early.
 
-**6. What smart programming did you use?**
-Built a set of (vendor, date) tuples from earlier claims. Vendors get normalized (remove extra spaces, lowercase) so "Cafe  Aroma" matches "CAFE AROMA". Then duplicate checking is one lookup in the set, O(1) speed no matter how many old claims exist. Date comparison uses datetime.date objects not strings.
-
-**7. How much does it cost?**
-Zero because theres no AI call. Just Python - build the set, calculate days old with (today - expense_date).days, compare amount to limit. Instant because its all in-memory. The 3 checks always run even if decision is already clear.
-
-**8. What did you build?**
-Commit 73f92f5. I wrote decide_claim() with key() helper for vendor normalization, set construction, three rule checks, and priority logic. Tests passed - pytest module 4 11/11, all tests 43/43, RC-14 auto-approved, check.py 8/8. The checks show nice formatting like "₹1,200 against grade 2 limit of ₹2,000".
+8. What I built: Commit 73f92f5 "Module 4: deciding a claim in code". I wrote decide_claim() with key() helper for vendor normalization, set construction for duplicates, three rule checks (FIN-001, FIN-003, FIN-008), and decision priority logic. Tests passed - pytest module 4 11/11, pytest all 43/43, ask.py with RC-14 approved AUTO-001, check.py 8/8. The checks list shows formatted strings like "₹1,200 against the grade 2 limit of ₹2,000". Guide-history/module-4/ has docs.
 
 ---
 
-## Module 5: Manager Approval Links
+### Module 5: Signed Links and First Click Wins
 
-**What this module does:** Managers get Approve/Reject links via email. Links cant be forged and only the first click counts (cant change decision after clicking).
+1. Architecture: Module 5 adds manager approval through signed links. I built four functions in links.py - sign() makes HMAC-SHA256 signatures, make_token() builds tokens like "EXP-0035.approve.1795755245.signature", check_token() validates them, record_decision() updates database. Approvals.py orchestrates these (holds secret key, creates links, calls my functions).
 
-### Your Answers:
+2. Correctness: Check_token() validates everything - splits token into 4 parts, checks claim_id matches EXP-\d+, decision is approve or reject, expiry is 1-12 digits, signature is 64 hex chars. Then verifies signature with hmac.compare_digest() against expected signature. When I tested with approvals.py decide it printed "Decision recorded: approved" first time and "Decision already recorded" second time.
 
-**1. How does your system work?**
-I built 4 functions in links.py. Sign() creates HMAC signatures. Make_token() builds links like "EXP-0035.approve.1795755245.signature". Check_token() validates links. Record_decision() updates the database with first-click-wins logic. Approvals.py uses these functions.
+3. Guardrails: Two big guardrails - unforgeable links and first click wins. Sign() uses hmac.new(key, payload.encode("utf-8"), hashlib.sha256).hexdigest() which needs the secret key in data/approval.key, so nobody can forge links. Record_decision() does UPDATE with WHERE claim_id = ? AND status = 'manager_review' so only first click changes the row, second click gets rowcount 0 and returns False.
 
-**2. How do you make sure answers are correct?**
-Check_token() validates everything - claim ID format (EXP-\d+), decision (approve or reject), expiry (numbers), signature (64 hex chars). Then verifies signature matches using hmac.compare_digest(). When I tested, first click printed "Decision recorded: approved", second click printed "Decision already recorded".
+4. API failures: Module 5 has no API calls at all - its pure Python crypto and database. If secret key file is missing approvals.py would fail when loading it. If database connection fails record_decision() would raise sqlite3 error but thats handled by approvals.py which manages the transaction.
 
-**3. What safety rules did you add?**
-Two critical ones. Sign() uses HMAC-SHA256 with secret key from data/approval.key - cant forge links without that key. Record_decision() does UPDATE WHERE status = 'manager_review' so only first click changes database. Second click gets rowcount 0 meaning nothing changed.
+5. Data to model: No AI in Module 5 so nothing goes to model. The secret key in data/approval.key is 32 random bytes, never printed or logged. I checked with git grep for keys before committing and it found nothing. The token format is documented in links.py docstring but the signature cant be forged without the key.
 
-**4. What happens when things go wrong?**
-No API calls in Module 5, just crypto and database. If secret key file is missing, approvals.py fails at startup. If database connection fails, record_decision() raises sqlite3 error but approvals.py manages transactions.
+6. Data structures: HMAC-SHA256 for unforgeable signatures - its like a hash but needs secret key so you cant fake it. Each signature is 64 lowercase hex characters. State machine for claim status - claims start as manager_review and can only transition to approved or rejected once. The WHERE clause with status check makes it atomic, no race condition if two clicks happen same time.
 
-**5. What information goes to the AI?**
-Nothing - Module 5 has no AI. Secret key is 32 random bytes in approval.key, never printed or logged. I checked with git grep before committing - found no keys. Token format is documented but signature cant be faked.
+7. Cost and speed: Zero AI cost in Module 5. Check_token() runs in constant time cause hmac.compare_digest() doesnt short-circuit - it always compares all 64 characters even if first one is wrong, prevents timing attacks where attacker measures how long comparison takes. Record_decision() is one SQL UPDATE so its fast.
 
-**6. What smart programming did you use?**
-HMAC-SHA256 signatures - like a password hash but needs secret key so you cant fake it. Each signature is 64 hex characters. State machine for claims - start as manager_review, can only move to approved or rejected once. The WHERE clause makes it atomic even if two clicks happen simultaneously.
-
-**7. How much does it cost?**
-Zero AI cost. Check_token() runs in constant time because hmac.compare_digest() doesnt short-circuit - compares all 64 characters even if first character is wrong. This prevents timing attacks. Record_decision() is one SQL UPDATE, super fast.
-
-**8. What did you build?**
-Commit 44e367d. I wrote sign() with HMAC, make_token() with string formatting, check_token() with regex validation and timing-safe comparison, record_decision() with guarded UPDATE. All tests passed - pytest 9/9 for module 5, 59/59 total, approvals.py showed waiting claims with links, first click worked and second was rejected, check.py 9/9. I corrected Kiro's suggestion from now > expires_at to now >= expires_at to match the "at or after" requirement.
-
----
-
-## Quick Reference: Smart Techniques Used
-
-| What | Where | Why It Matters |
-|------|-------|----------------|
-| Exponential backoff | Module 1 retries | Wait doubles (1s, 2s, 4s) gives servers time to recover |
-| Vector search | Module 2 handbook | Finds meaning not just matching words |
-| Python sets | Module 2 & 4 | Check membership in one step, super fast |
-| LangGraph | Module 3b agent | Fixed paths, cant loop forever |
-| Regex guard | Module 3b guard | Blocks bad requests before AI sees them |
-| Pure Python logic | Module 4 decisions | Code cant be tricked like AI can |
-| HMAC signatures | Module 5 links | Cant forge without secret key |
-| State machine | Module 5 claims | Can only move forward, cant go back |
-| Atomic UPDATE | Module 5 database | First click wins even with simultaneous clicks |
-
----
-
-## Tips for Your Interview
-
-1. **Be honest:** Say "I built X in Module 3" not "we have X in production"
-2. **Use real numbers:** "44 input tokens" sounds way better than "some tokens"
-3. **Explain trade-offs:** "I used a set because lookups are O(1) but it uses more memory"
-4. **Show you learned:** "Kiro suggested X but I changed it to Y because..."
-5. **Keep it simple:** Avoid jargon or explain it quickly - "HMAC is like a password hash"
-
-Good luck! 🚀
-
+8. What I built: Commit 44e367d "Module 5: signed links and first click wins". I implemented sign() with HMAC, make_token() with f-string formatting, check_token() with regex validation and timing-safe comparison, record_decision() with guarded UPDATE. Tests passed - pytest module 5 9/9, pytest all 59/59, approvals.py list showed 2 waiting claims with links, decide recorded first click and rejected second, check.py 9/9. Kiro initially suggested now > expires_at but I changed it to now >= expires_at to match docstring "at or after" and test expectation. Guide-docs/ has all my Module 5 planning.
